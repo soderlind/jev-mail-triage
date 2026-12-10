@@ -220,8 +220,8 @@ class StateStore:
 
     def requeue_for_rescan(
         self, account_id: str, mailbox: str, uid_validity: int, uids: Iterable[int]
-    ) -> int:
-        """Queue messages to be assessed again from scratch; returns how many were queued.
+    ) -> list[int]:
+        """Queue messages to be assessed again from scratch; return successfully queued UIDs.
 
         Stored scores and decisions are cleared so the next assessment cannot reuse them.
         Unknown UIDs are added without moving the cursor. Rows with a move in progress,
@@ -229,9 +229,9 @@ class StateStore:
         """
         values = sorted(set(uids))
         if not values:
-            return 0
+            return []
         now = time.time()
-        queued = 0
+        queued: list[int] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for uid in values:
@@ -245,9 +245,9 @@ class StateStore:
                     (*key, now, now),
                 ).rowcount
                 if inserted:
-                    queued += 1
+                    queued.append(uid)
                     continue
-                queued += db.execute(
+                updated = db.execute(
                     """
                     UPDATE messages
                     SET status='queued', spam_score=NULL, scam_score=NULL,
@@ -261,6 +261,8 @@ class StateStore:
                     """,
                     (now, *key),
                 ).rowcount
+                if updated:
+                    queued.append(uid)
         return queued
 
     def cursor(self, account_id: str, mailbox: str) -> int:
@@ -505,6 +507,38 @@ class StateStore:
                     item.uid,
                 ),
             )
+
+    def claim_assessed_move(
+        self,
+        item: MailItem,
+        *,
+        phase: str,
+        destination_before: str,
+    ) -> bool:
+        """Atomically claim a move only if its assessment is still current."""
+        with self._connect() as db:
+            updated = db.execute(
+                """
+                UPDATE messages SET status='moving', action_phase=?,
+                    destination_before=?, updated_at=?
+                WHERE account_id=? AND mailbox=? AND uid_validity=? AND uid=?
+                  AND status='assessed' AND action_phase IS NULL
+                  AND fingerprint IS ? AND spam_score IS ? AND scam_score IS ?
+                """,
+                (
+                    phase,
+                    destination_before,
+                    time.time(),
+                    item.account_id,
+                    item.mailbox,
+                    item.uid_validity,
+                    item.uid,
+                    item.fingerprint,
+                    item.spam_score,
+                    item.scam_score,
+                ),
+            ).rowcount
+        return updated == 1
 
     def set_action_phase(
         self, item: MailItem, phase: str, destination_uid: int | None = None

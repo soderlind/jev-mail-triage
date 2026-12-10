@@ -285,12 +285,17 @@ def queue_rescan(config: Config, store: StateStore, mailbox: MailboxSession, lim
 
     Unread mail newer than the cursor is left for the normal cycle to discover.
     """
-    return _queue_unread(config, store, mailbox, limit)[2]
+    return len(_queue_unread(config, store, mailbox, limit)[2])
 
 
 def _queue_unread(
-    config: Config, store: StateStore, mailbox: MailboxSession, limit: int
-) -> tuple[str, int, int]:
+    config: Config,
+    store: StateStore,
+    mailbox: MailboxSession,
+    limit: int,
+    *,
+    include_new: bool = False,
+) -> tuple[str, int, list[int]]:
     if not 1 <= limit <= 1000:
         raise ConfigurationError("Rescan limit must be between 1 and 1000.")
     bridge = config.bridge
@@ -298,7 +303,10 @@ def _queue_unread(
     uid_validity, uid_next = mailbox.select(inbox, readonly=True)
     store.synchronize_mailbox(bridge.account_id, inbox, uid_validity, uid_next)
     cursor = store.cursor(bridge.account_id, inbox)
-    unread = sorted((uid for uid in mailbox.search_unseen_uids() if uid <= cursor), reverse=True)
+    unread = sorted(
+        (uid for uid in mailbox.search_unseen_uids() if include_new or uid <= cursor),
+        reverse=True,
+    )
     queued = store.requeue_for_rescan(bridge.account_id, inbox, uid_validity, unread[:limit])
     return inbox, uid_validity, queued
 
@@ -314,20 +322,25 @@ def run_rescan(
     gate: LocalGate | None = None,
 ) -> CycleResult:
     """Assess unread Inbox messages again, ignoring stored scores; moves follow the policy."""
-    inbox, uid_validity, queued = _queue_unread(config, store, mailbox, limit)
+    inbox, uid_validity, queued_uids = _queue_unread(
+        config, store, mailbox, limit, include_new=True
+    )
     account = config.bridge.account_id
     move_enabled = config.policy.move_enabled and not force_dry_run
     if move_enabled:
         _prepare_moves(config, mailbox, inbox)
     before = store.counts(account, inbox)
     assessed = 0
-    for item in store.due_items(account, inbox, uid_validity, limit):
+    for uid in sorted(queued_uids, reverse=True):
+        item = store.get_item(account, inbox, uid_validity, uid)
+        if item is None:
+            continue
         _process_item(config, store, mailbox, assessor, item, move_enabled=move_enabled, gate=gate)
         assessed += 1
     after = store.counts(account, inbox)
     return CycleResult(
         baseline="steady",
-        discovered=queued,
+        discovered=len(queued_uids),
         assessed=assessed,
         moved=max(0, after.get("moved", 0) - before.get("moved", 0)),
         attention=max(0, after.get("needs_attention", 0) - before.get("needs_attention", 0)),
@@ -588,11 +601,14 @@ def _move_with_recovery(
     target_validity, target_uid_next = mailbox.select(folder, readonly=True)
     baseline = f"{target_validity}:{target_uid_next}"
     is_uid_move = "MOVE" in mailbox.capabilities
-    store.begin_move(
-        item,
-        phase="move_intent" if is_uid_move else "copy_intent",
-        destination_before=baseline,
-    )
+    phase = "move_intent" if is_uid_move else "copy_intent"
+    if item.status == "moving":
+        store.begin_move(item, phase=phase, destination_before=baseline)
+        began = True
+    else:
+        began = store.claim_assessed_move(item, phase=phase, destination_before=baseline)
+    if not began:
+        return
     inbox_validity, _ = mailbox.select(item.mailbox, readonly=False)
     if inbox_validity != item.uid_validity:
         store.mark_needs_attention(item, "uidvalidity_changed_before_move", ambiguous_action=True)

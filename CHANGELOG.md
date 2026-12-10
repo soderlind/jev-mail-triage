@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Rescan now includes unread mail that arrived since the previous cycle, handles
+  only messages it successfully queued, and cannot move one using pre-rescan
+  scores if the worker was already processing it.
 - macOS app: "Next check in …" and "Last check …" now update every second
   instead of only when the worker's status changes (about every 15 seconds).
 - `backfill` and local gate training no longer fail with

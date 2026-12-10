@@ -14,10 +14,12 @@ from jev_mail_triage.models import (
     Decision,
     LocalLabel,
     LocalVerdict,
+    MailItem,
     Outcome,
     PreparedMessage,
 )
 from jev_mail_triage.service import (
+    _apply_assessed,
     run_apply,
     run_cycle,
     run_rescan,
@@ -699,6 +701,55 @@ def test_rescan_moves_by_policy_and_never_touches_moves_in_progress(tmp_path: Pa
     assert store.get_item("test", "INBOX", 77, 2).status == "moving"  # type: ignore[union-attr]
     with pytest.raises(ConfigurationError):
         run_rescan(config, store, mailbox, _FakeAssessor(), 0)
+
+
+def test_rescan_includes_new_unread_mail_and_only_assesses_selected_uids(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path / "state.sqlite3", moves=True)
+    store = StateStore(config.database_path)
+    store.synchronize_mailbox("test", "INBOX", 77, 11)
+    mailbox = _FakeMailbox(frozenset({"MOVE"}))
+    _add_message(mailbox, 1, read=True)
+    _add_message(mailbox, 11)
+    store.discover("test", "INBOX", 77, [1])
+
+    assessor = _CountingAssessor(Assessment(0.99, 0.1, "jev-latest", "email-v1"))
+    result = run_rescan(config, store, mailbox, assessor, 1)
+
+    assert (result.discovered, result.assessed, result.moved, assessor.calls) == (1, 1, 1, 1)
+    assert list(mailbox.boxes["INBOX"]) == [1]
+    assert store.get_item("test", "INBOX", 77, 1).status == "queued"  # type: ignore[union-attr]
+    assert store.cursor("test", "INBOX") == 10
+
+
+def test_rescan_winning_move_claim_prevents_moving_with_stale_scores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path / "state.sqlite3", moves=True)
+    store = StateStore(config.database_path)
+    mailbox = _FakeMailbox(frozenset({"MOVE"}))
+    run_cycle(config, store, mailbox, _FakeAssessor())
+    _add_message(mailbox, 1)
+    run_cycle(config, store, mailbox, _FakeAssessor(), force_dry_run=True)
+    assessed = store.get_item("test", "INBOX", 77, 1)
+    assert assessed is not None
+
+    claim_assessed_move = store.claim_assessed_move
+
+    def rescan_before_move_claim(
+        item: MailItem, *, phase: str = "move_intent", destination_before: str | None = None
+    ) -> bool:
+        store.requeue_for_rescan("test", "INBOX", 77, [1])
+        return claim_assessed_move(item, phase=phase, destination_before=destination_before)
+
+    monkeypatch.setattr(store, "claim_assessed_move", rescan_before_move_claim)
+    _apply_assessed(config, store, mailbox, assessed)
+
+    queued = store.get_item("test", "INBOX", 77, 1)
+    assert queued is not None and queued.status == "queued"
+    assert list(mailbox.boxes["INBOX"]) == [1]
+    assert not mailbox.boxes.get("Jev Review")
 
 
 def test_virtual_source_mailbox_blocks_moves_but_not_assessment(tmp_path: Path) -> None:
