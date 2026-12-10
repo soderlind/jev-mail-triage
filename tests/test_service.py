@@ -20,6 +20,7 @@ from jev_mail_triage.models import (
 from jev_mail_triage.service import (
     run_apply,
     run_cycle,
+    run_rescan,
     run_skip_backlog,
     run_training,
     training_due,
@@ -95,6 +96,11 @@ class _FakeMailbox:
         uids = sorted(self.boxes.get(self.selected, {}))
         return uids if start_uid is None else [uid for uid in uids if uid >= start_uid]
 
+    def search_unseen_uids(self) -> list[int]:
+        return sorted(
+            uid for uid, (_, read) in self.boxes.get(self.selected, {}).items() if not read
+        )
+
     def fetch_uid(self, uid: int) -> FetchedMessage | None:
         entry = self.boxes.get(self.selected, {}).get(uid)
         return FetchedMessage(entry[0], False) if entry else None
@@ -102,6 +108,9 @@ class _FakeMailbox:
     def ensure_review_folder(self, folder: str) -> None:
         self.boxes.setdefault(folder, {})
         self.validity.setdefault(folder, 88)
+
+    def ensure_movable_source(self, mailbox: str) -> None:
+        pass
 
     def move_uid(self, uid: int, target_folder: str) -> int | None:
         assert not self.readonly
@@ -646,3 +655,65 @@ def test_stop_request_ends_cycle_between_messages(tmp_path: Path) -> None:
     assert result.assessed == 1
     resumed = run_cycle(config, store, mailbox, _FakeAssessor())
     assert resumed.assessed == 2
+
+
+def test_rescan_reassesses_only_unread_mail_ignoring_stored_scores(tmp_path: Path) -> None:
+    config = _config(tmp_path / "state.sqlite3", moves=False)
+    store = StateStore(config.database_path)
+    mailbox = _FakeMailbox(frozenset({"MOVE"}))
+    _add_message(mailbox, 1, read=False)
+    _add_message(mailbox, 2, read=True)
+    run_cycle(config, store, mailbox, _FakeAssessor())  # baseline: both left unassessed
+    _add_message(mailbox, 3, read=False)
+    run_cycle(config, store, mailbox, _FakeAssessor())
+    assert store.get_item("test", "INBOX", 77, 3).spam_score == 0.99  # type: ignore[union-attr]
+
+    assessor = _CountingAssessor(Assessment(0.2, 0.1, "jev-latest", "email-v1"))
+    result = run_rescan(config, store, mailbox, assessor, 100)
+
+    assert (result.discovered, result.assessed, assessor.calls) == (2, 2, 2)
+    assert store.get_item("test", "INBOX", 77, 2) is None
+    for uid in (1, 3):
+        item = store.get_item("test", "INBOX", 77, uid)
+        assert item is not None
+        assert (item.status, item.spam_score) == ("assessed", 0.2)
+    assert mailbox.boxes["INBOX"][1][1] is False
+
+
+def test_rescan_moves_by_policy_and_never_touches_moves_in_progress(tmp_path: Path) -> None:
+    config = _config(tmp_path / "state.sqlite3", moves=True)
+    store = StateStore(config.database_path)
+    mailbox = _FakeMailbox(frozenset({"MOVE"}))
+    _add_message(mailbox, 1)
+    _add_message(mailbox, 2)
+    run_cycle(config, store, mailbox, _FakeAssessor())
+    store.discover("test", "INBOX", 77, [2])
+    in_progress = store.get_item("test", "INBOX", 77, 2)
+    assert in_progress is not None
+    store.begin_move(in_progress)
+
+    result = run_rescan(config, store, mailbox, _FakeAssessor(), 10)
+
+    assert (result.discovered, result.moved) == (1, 1)
+    assert 1 not in mailbox.boxes["INBOX"]
+    assert store.get_item("test", "INBOX", 77, 2).status == "moving"  # type: ignore[union-attr]
+    with pytest.raises(ConfigurationError):
+        run_rescan(config, store, mailbox, _FakeAssessor(), 0)
+
+
+def test_virtual_source_mailbox_blocks_moves_but_not_assessment(tmp_path: Path) -> None:
+    class _VirtualMailbox(_FakeMailbox):
+        def ensure_movable_source(self, mailbox: str) -> None:
+            raise ConfigurationError("virtual view")
+
+    config = _config(tmp_path / "state.sqlite3", moves=False)
+    store = StateStore(config.database_path)
+    mailbox = _VirtualMailbox(frozenset({"MOVE"}))
+    run_cycle(config, store, mailbox, _FakeAssessor())
+    _add_message(mailbox, 1)
+
+    assert run_cycle(config, store, mailbox, _FakeAssessor()).assessed == 1
+
+    moving = _config(tmp_path / "state.sqlite3", moves=True)
+    with pytest.raises(ConfigurationError):
+        run_cycle(moving, store, mailbox, _FakeAssessor())

@@ -218,6 +218,51 @@ class StateStore:
             )
             return cursor.rowcount
 
+    def requeue_for_rescan(
+        self, account_id: str, mailbox: str, uid_validity: int, uids: Iterable[int]
+    ) -> int:
+        """Queue messages to be assessed again from scratch; returns how many were queued.
+
+        Stored scores and decisions are cleared so the next assessment cannot reuse them.
+        Unknown UIDs are added without moving the cursor. Rows with a move in progress,
+        an ambiguous move, or a completed move are left alone.
+        """
+        values = sorted(set(uids))
+        if not values:
+            return 0
+        now = time.time()
+        queued = 0
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for uid in values:
+                key = (account_id, mailbox, uid_validity, uid)
+                inserted = db.execute(
+                    """
+                    INSERT OR IGNORE INTO messages
+                        (account_id, mailbox, uid_validity, uid, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'queued', ?, ?)
+                    """,
+                    (*key, now, now),
+                ).rowcount
+                if inserted:
+                    queued += 1
+                    continue
+                queued += db.execute(
+                    """
+                    UPDATE messages
+                    SET status='queued', spam_score=NULL, scam_score=NULL,
+                        decision_outcome=NULL, decision_reason=NULL, model_version=NULL,
+                        policy_version=NULL, truncated=0, local_verdict=NULL, local_reason=NULL,
+                        attempts=0, next_attempt_at=NULL, last_error=NULL, updated_at=?
+                    WHERE account_id=? AND mailbox=? AND uid_validity=? AND uid=?
+                      AND status IN
+                          ('queued','retry_wait','assessed','needs_attention','superseded')
+                      AND action_phase IS NULL
+                    """,
+                    (now, *key),
+                ).rowcount
+        return queued
+
     def cursor(self, account_id: str, mailbox: str) -> int:
         with self._connect() as db:
             row = db.execute(

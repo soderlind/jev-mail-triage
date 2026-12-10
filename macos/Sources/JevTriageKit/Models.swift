@@ -219,6 +219,11 @@ public struct ControlResult: Decodable, Sendable {
     public let control: WorkerControl
 }
 
+/// Unread Inbox messages queued by `rescan` for a fresh assessment.
+public struct RescanResult: Decodable, Sendable {
+    public let queued: Int
+}
+
 public struct GateInfo: Decodable, Sendable {
     public let mode: String
     public let totals: [String: Double]

@@ -1,7 +1,11 @@
+import imaplib
+import io
+
 import pytest
 
+from jev_mail_triage import imap_client
 from jev_mail_triage.config import BridgeConfig
-from jev_mail_triage.errors import TriageError
+from jev_mail_triage.errors import ConfigurationError, TriageError
 from jev_mail_triage.imap_client import BridgeImap
 
 
@@ -16,6 +20,14 @@ class _Connection:
         if command == "COPY":
             return "OK", [b"[COPYUID 4 1 7]"]
         return "OK", []
+
+    def list(self) -> tuple[str, list[bytes]]:
+        return "OK", [
+            b'(\\All \\Noinferiors \\Unmarked) "/" "All Mail"',
+            b'(\\Flagged \\Noinferiors \\Unmarked) "/" "Starred"',
+            b'(\\Marked \\Noinferiors) "/" "INBOX"',
+            b'(\\Archive \\Noinferiors \\Unmarked) "/" "Archive"',
+        ]
 
 
 def _client() -> tuple[BridgeImap, _Connection]:
@@ -55,11 +67,36 @@ def test_capabilities_are_read_after_login(monkeypatch: pytest.MonkeyPatch) -> N
         def logout(self) -> None:
             pass
 
-    monkeypatch.setattr("jev_mail_triage.imap_client.imaplib.IMAP4", _Imap)
+    monkeypatch.setattr("jev_mail_triage.imap_client._LargeLineIMAP4", _Imap)
     client, _ = _client()
     client._connection = None
     with client:
         assert {"MOVE", "UIDPLUS"} <= client.capabilities
+
+
+def test_moves_are_refused_from_virtual_bridge_mailboxes() -> None:
+    client, _ = _client()
+    client.ensure_movable_source("INBOX")
+    client.ensure_movable_source("Archive")
+    for virtual in ("All Mail", "Starred"):
+        with pytest.raises(ConfigurationError, match="virtual view"):
+            client.ensure_movable_source(virtual)
+
+
+@pytest.mark.parametrize("cls", [imap_client._LargeLineIMAP4, imap_client._LargeLineIMAP4SSL])
+def test_response_lines_beyond_imaplib_default_limit_are_read(
+    cls: type[imaplib.IMAP4], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connection = cls.__new__(cls)
+    big = b"* SEARCH " + b"1234567 " * 200_000 + b"\r\n"
+    assert len(big) > imaplib._MAXLINE
+    connection.file = io.BytesIO(big)
+    assert connection.readline() == big
+
+    monkeypatch.setattr(imap_client, "_MAX_LINE_BYTES", 1000)
+    connection.file = io.BytesIO(big)
+    with pytest.raises(imaplib.IMAP4.error):
+        connection.readline()
 
 
 def test_fetch_uses_body_peek_and_does_not_change_message_flags() -> None:

@@ -211,6 +211,36 @@ def test_attention_retry_requeues_only_safe_rows_and_wakes_the_worker(tmp_path: 
     assert json.loads((ctx.state_dir / "worker-control.json").read_text())["generation"] == 1
 
 
+def test_rescan_queues_unread_mail_and_wakes_the_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _configured(tmp_path)
+    store = StateStore(ctx.config().database_path)
+    store.synchronize_mailbox("primary", "INBOX", 11, 10)
+
+    class Bridge:
+        def resolve_mailbox(self, name: str) -> str:
+            return name
+
+        def select(self, _mailbox: str, *, readonly: bool) -> tuple[int, int]:
+            assert readonly
+            return 11, 10
+
+        def search_unseen_uids(self) -> list[int]:
+            return [3, 5]
+
+    monkeypatch.setattr(
+        protocol.runtime,
+        "with_bridge",
+        lambda _config, operation, *, attempts=None: operation(Bridge()),
+    )
+    response, code = _call(ctx, "rescan", limit=1)
+    assert (code, response["result"]) == (0, {"queued": 1})
+    assert store.get_item("primary", "INBOX", 11, 5).status == "queued"  # type: ignore[union-attr]
+    assert store.get_item("primary", "INBOX", 11, 3) is None
+    assert json.loads((ctx.state_dir / "worker-control.json").read_text())["generation"] == 1
+
+
 def test_header_lookup_is_limited_to_stored_candidates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

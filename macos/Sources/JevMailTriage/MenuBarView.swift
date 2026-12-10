@@ -22,10 +22,13 @@ struct MenuBarView: View {
                 .font(.callout)
             }
             if let cycle = model.worker?.lastCycle {
-                Text(
-                    "Last check \(Date(timeIntervalSince1970: cycle.finishedAt).formatted(.relative(presentation: .named))): "
-                        + "\(cycle.assessed.formatted()) assessed, \(cycle.moved.formatted()) moved"
-                )
+                // Worker status rarely changes, so tick to keep the relative time current.
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(
+                        "Last check \(Date(timeIntervalSince1970: cycle.finishedAt).formatted(.relative(presentation: .named))): "
+                            + "\(cycle.assessed.formatted()) assessed, \(cycle.moved.formatted()) moved"
+                    )
+                }
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
@@ -41,7 +44,12 @@ struct MenuBarView: View {
                 NoticeView(notice: notice) { model.notice = nil }
             }
             Divider()
-            LifecycleButtons()
+            HStack {
+                LifecycleButtons()
+                Spacer()
+                RescanButton()
+            }
+            RescanSummary()
             Divider()
             HStack {
                 Button("Dashboard") { open(WindowID.dashboard) }
@@ -105,6 +113,40 @@ struct LifecycleButtons: View {
     }
 }
 
+/// Queues unread Inbox mail to be assessed again, ignoring stored scores.
+struct RescanButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack {
+            if model.isBusy("rescan") { ProgressView().controlSize(.small) }
+            Button {
+                Task { await model.rescanUnread() }
+            } label: {
+                Label("Rescan Unread", systemImage: "arrow.clockwise")
+            }
+            .disabled(!model.configured || model.isBusy("rescan"))
+            .help("Check unread messages in the Inbox again. Moves follow the dry-run setting.")
+        }
+    }
+}
+
+struct RescanSummary: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let queued = model.lastRescanQueued {
+            Text(text(queued)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func text(_ queued: Int) -> String {
+        guard queued > 0 else { return "No unread messages to rescan." }
+        let resume = model.phase == .paused || model.phase == .stopped ? " Start or resume triage to assess them." : ""
+        return "\(queued.formatted()) unread messages queued for a fresh check.\(resume)"
+    }
+}
+
 struct PhaseHeader: View {
     let phase: Phase
     var nextCheck: Double? = nil
@@ -117,8 +159,11 @@ struct PhaseHeader: View {
                 Image(systemName: phase.symbol).foregroundStyle(Self.tint(phase))
             }
             .font(.headline)
-            if let detail {
-                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // Ticks so relative times ("Next check in …") count down between worker updates.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                if let detail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

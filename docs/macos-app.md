@@ -40,6 +40,10 @@ The protocol and the Keychain ownership decision are described in
 - **Quit** asks when triage is active. **Quit** leaves the worker running in the
   background; **Pause and Quit** stops triage first. Background triage does not
   need the menu bar app.
+- **Rescan Unread** (menu bar and dashboard) asks the helper to search the
+  Inbox for unread messages (read-only), clears their stored scores and queues
+  them, then wakes the worker. They are assessed in batches over the next
+  checks; while paused they wait until you resume.
 - **Open menu bar app at login** (Settings → General) only controls the menu bar app, not the
   worker.
 
@@ -201,6 +205,9 @@ testing) with a test Proton account where possible.
       showing cycles. Resume continues within one poll interval. Quit with
       **Pause and Quit** leaves the worker paused; plain **Quit** leaves it
       running.
+- [ ] **Rescan.** Mark a few Inbox messages unread and choose **Rescan Unread**.
+      The app reports how many were queued, the next check assesses them, and
+      their unread flags are unchanged. Read messages are not rescanned.
 - [ ] **Sleep and wake.** Sleep for more than 5 minutes, then wake. The log
       shows "Wake from sleep detected", and there is no duplicate worker or
       duplicate move.

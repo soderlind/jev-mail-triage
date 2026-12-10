@@ -15,9 +15,26 @@ from .errors import ConfigurationError, RetryableError, TriageError
 from .message import prepare_message
 
 _MAX_RAW_FETCH_BYTES = 2 * 1024 * 1024
+# imaplib caps response lines at 1 MB, which a full-mailbox UID SEARCH of a large
+# folder exceeds. 32 MB fits about three million UIDs.
+_MAX_LINE_BYTES = 32 * 1024 * 1024
 _LITERAL_RE = re.compile(rb"RFC822\.SIZE\s+(\d+)", re.IGNORECASE)
 _COPYUID_RE = re.compile(rb"COPYUID\s+\d+\s+[\d:,]+\s+(\d+)", re.IGNORECASE)
 _LIST_NAME_RE = re.compile(rb'("(?:\\.|[^"])*"|[^ ]+)\s*$')
+_LIST_FLAGS_RE = re.compile(rb"^\(([^)]*)\)")
+_VIRTUAL_MAILBOX_FLAGS = frozenset({"\\all", "\\flagged"})
+
+
+class _LargeLineIMAP4(imaplib.IMAP4):
+    def readline(self) -> bytes:
+        line = self.file.readline(_MAX_LINE_BYTES + 1)
+        if len(line) > _MAX_LINE_BYTES:
+            raise self.error(f"got more than {_MAX_LINE_BYTES} bytes")
+        return line
+
+
+class _LargeLineIMAP4SSL(imaplib.IMAP4_SSL):
+    readline = _LargeLineIMAP4.readline
 
 
 @dataclass(frozen=True)
@@ -71,7 +88,7 @@ class BridgeImap:
                         "Could not load the configured Bridge CA file."
                     ) from exc
             if self.config.security_mode == "implicit_tls":
-                connection: imaplib.IMAP4 | imaplib.IMAP4_SSL = imaplib.IMAP4_SSL(
+                connection: imaplib.IMAP4 | imaplib.IMAP4_SSL = _LargeLineIMAP4SSL(
                     self.config.host,
                     self.config.port,
                     ssl_context=context,
@@ -79,7 +96,7 @@ class BridgeImap:
                 )
                 self._connection = connection
             else:
-                connection = imaplib.IMAP4(self.config.host, self.config.port, timeout=30)
+                connection = _LargeLineIMAP4(self.config.host, self.config.port, timeout=30)
                 self._connection = connection
                 connection.starttls(ssl_context=context)
             try:
@@ -178,6 +195,15 @@ class BridgeImap:
         if self._selected_mailbox is None:
             raise TriageError("Select a mailbox before searching.")
         criteria = ("ALL",) if start_uid is None else ("UID", f"{start_uid}:*")
+        return self._uid_search(*criteria)
+
+    def search_unseen_uids(self) -> list[int]:
+        """UIDs without the \\Seen flag in the selected mailbox. Searching never changes flags."""
+        if self._selected_mailbox is None:
+            raise TriageError("Select a mailbox before searching.")
+        return self._uid_search("UNSEEN")
+
+    def _uid_search(self, *criteria: str) -> list[int]:
         status, data = self._conn().uid("SEARCH", None, *criteria)
         if status != "OK":
             raise RetryableError("Bridge UID SEARCH failed.")
@@ -261,6 +287,23 @@ class BridgeImap:
             raise TriageError(
                 f"Review folder {folder!r} was not visible after creation; no messages were moved."
             )
+
+    def ensure_movable_source(self, mailbox: str) -> None:
+        """Refuse moves out of Bridge's virtual All Mail and Starred views; they always fail."""
+        status, data = self._conn().list()
+        if status != "OK":
+            raise RetryableError("Could not list Bridge mailboxes.")
+        for line in data:
+            if not isinstance(line, bytes) or _parse_mailbox_name(line) != mailbox:
+                continue
+            flags = _LIST_FLAGS_RE.match(line)
+            names = flags.group(1).decode("ascii", errors="ignore").split() if flags else []
+            if _VIRTUAL_MAILBOX_FLAGS & {name.casefold() for name in names}:
+                raise ConfigurationError(
+                    f"Bridge mailbox {mailbox!r} is a virtual view, so messages cannot be moved "
+                    'out of it. Set [bridge] mailbox = "INBOX", or turn off move_enabled.'
+                )
+            return
 
     def move_uid(self, uid: int, target_folder: str) -> int | None:
         if self._readonly:

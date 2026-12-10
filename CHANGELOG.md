@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Rescan: assess unread Inbox messages again, ignoring stored scores. Use
+  `jev-mail-triage rescan --limit N [--dry-run]`, or **Rescan Unread** in the
+  macOS app's menu bar and dashboard. Read mail, interrupted moves and
+  read/unread flags are left alone.
+
+### Fixed
+
+- macOS app: "Next check in …" and "Last check …" now update every second
+  instead of only when the worker's status changes (about every 15 seconds).
+- `backfill` and local gate training no longer fail with
+  `got more than 1000000 bytes` on large folders. Bridge connections now accept
+  IMAP response lines up to 32 MB.
+- Moves no longer fail silently when the watched mailbox is Bridge's
+  **All Mail** or **Starred**. These are virtual views that messages cannot be
+  moved out of. Previously every move was retried five times and then marked
+  *needs attention*. Runs with moves enabled now stop at once with a
+  configuration error that says to watch `INBOX` instead.
+
 ## [2.0.1] - 2026-11-25
 
 ### Changed
