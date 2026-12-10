@@ -153,6 +153,8 @@ got them right.
 | `backfill --limit N`              | Assesses up to N existing messages, newest first (max 1,000)  | Only if moves are enabled   |
 | `backfill --limit N --dry-run`    | Same, but never moves anything                                | Never                       |
 | `apply --limit N`                 | Moves stored move decisions now, without TypeSafe calls (default 100) | Yes; needs moves enabled |
+| `rescan --limit N`                | Assesses unread Inbox messages again, ignoring stored scores (default 100) | Only if moves are enabled |
+| `rescan --limit N --dry-run`      | Same, but never moves anything                                | Never                       |
 | `skip-backlog`                    | Marks Inbox mail not yet assessed as seen; only new arrivals are assessed | No              |
 | `retry --limit N`                 | Tries failed assessments again                                | No (they are re-queued)     |
 | `train --limit N`                 | Trains the local gate from your folders (default 500 per folder) | Never (read-only)        |
@@ -170,6 +172,9 @@ Useful options:
   machine-readable output.
 - `stats --days 7` limits the totals to mail found in the last 7 days.
 - `candidates --limit 100` shows more results (maximum 1,000).
+- `rescan` only looks at unread messages, newest first (maximum 1,000). It
+  never changes read/unread flags. Messages you moved back from the review
+  folder stay in the Inbox, and interrupted moves are left alone.
 
 > [!NOTE]
 > `--dry-run` prevents mailbox changes, but messages are **still sent to
@@ -341,6 +346,11 @@ room left, so a large backlog can delay them for hours. To catch up, stop
 `serve`, then run `skip-backlog` (optional; leaves unassessed older mail alone)
 and `apply --limit 1000`, and start `serve` again.
 
+**"Bridge mailbox 'All Mail' is a virtual view"**
+Bridge's **All Mail** and **Starred** show messages that live in other
+folders, so nothing can be moved out of them. Set `mailbox = "INBOX"` in the
+`[bridge]` section, or turn off `move_enabled` to only assess them.
+
 **"Could not create review folder 'Jev Review'"**
 Bridge rejects new top-level folders. Set
 `review_folder = "Folders/Jev Review"` in the `[policy]` section and restart
@@ -375,6 +385,9 @@ It includes:
 - A **Needs attention** card that explains why each message failed, with a
   **Retry** button for failed assessments. Interrupted moves are never retried
   automatically.
+- A **Rescan Unread** button (menu bar and dashboard) that queues the Inbox's
+  unread messages for a fresh assessment. The worker assesses them over the
+  next checks, and moves follow the dry-run setting.
 - Settings for Bridge, policy, local gate and service options. The mailbox and
   review folder are picked from the folders Bridge lists. Changes are saved
   together with **Save** (⌘S) or discarded with **Revert**, and the app warns

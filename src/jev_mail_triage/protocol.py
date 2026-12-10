@@ -37,6 +37,7 @@ from .errors import ConfigurationError, RetryableError, TriageError
 from .imap_client import BridgeImap
 from .lock import ProcessLock
 from .paths import STATUS_FILE, read_json
+from .service import queue_rescan
 from .state import StateStore
 from .worker import PROTOCOL_VERSION, read_control, write_control
 
@@ -417,6 +418,21 @@ def _attention_retry(ctx: Context, _params: dict[str, Any]) -> dict[str, Any]:
     if retried:
         write_control(ctx.state_dir, reload=True)
     return {"retried": retried, "reasons": store.attention_summary(config.bridge.account_id)}
+
+
+@command("rescan")
+def _rescan(ctx: Context, params: dict[str, Any]) -> dict[str, Any]:
+    """Re-queue unread Inbox messages for a fresh assessment and wake the worker, which
+    assesses them over the next checks. Bridge is only searched, never changed."""
+    config = ctx.config()
+    limit = _int_param(params, "limit", 1000, 1, 1000)
+    store = StateStore(config.database_path)
+    queued = runtime.with_bridge(
+        config, lambda mailbox: queue_rescan(config, store, mailbox, limit), attempts=1
+    )
+    if queued:
+        write_control(ctx.state_dir, reload=True)
+    return {"queued": queued}
 
 
 @command("worker.status")

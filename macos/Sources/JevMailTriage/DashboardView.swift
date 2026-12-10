@@ -177,6 +177,11 @@ struct OverviewView: View {
                     Button("Switch Back to Dry Run") { Task { await model.setMoves(enabled: false) } }
                         .disabled(model.isBusy("moves"))
                 }
+                Divider()
+                Text("Rescan assesses the Inbox’s unread messages again, ignoring earlier scores. Read mail is never rescanned.")
+                    .font(.callout).foregroundStyle(.secondary)
+                RescanButton()
+                RescanSummary()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

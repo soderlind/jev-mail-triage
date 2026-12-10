@@ -27,6 +27,7 @@ from .service import (
     run_apply,
     run_backfill,
     run_cycle,
+    run_rescan,
     run_skip_backlog,
     run_training,
     training_due,
@@ -66,6 +67,13 @@ def _parser() -> argparse.ArgumentParser:
         help="Move stored move decisions to the review folder now; no TypeSafe calls.",
     )
     apply.add_argument("--limit", type=int, default=100, help="Maximum messages (1-1000).")
+
+    rescan = commands.add_parser(
+        "rescan",
+        help="Assess unread Inbox messages again, ignoring stored scores.",
+    )
+    rescan.add_argument("--limit", type=int, default=100, help="Maximum messages (1-1000).")
+    rescan.add_argument("--dry-run", action="store_true")
 
     commands.add_parser(
         "skip-backlog",
@@ -227,6 +235,32 @@ def _apply(config: Config, limit: int) -> None:
         result = _with_bridge(config, lambda mailbox: run_apply(config, store, mailbox, limit))
     print(
         f"baseline={result.baseline} applied={result.assessed} moved={result.moved} "
+        f"attention={result.attention}"
+    )
+
+
+def _rescan(config: Config, limit: int, *, force_dry_run: bool) -> None:
+    if not 1 <= limit <= 1000:
+        raise ConfigurationError("Rescan limit must be between 1 and 1000.")
+    with ProcessLock(config.database_path):
+        store = StateStore(config.database_path)
+        gate = _gate(config, store)
+        with _assessor(config) as client:
+            assessor = JevAssessor(client, model=config.policy.model)
+            result = _with_bridge(
+                config,
+                lambda mailbox: run_rescan(
+                    config,
+                    store,
+                    mailbox,
+                    assessor,
+                    limit,
+                    force_dry_run=force_dry_run,
+                    gate=gate,
+                ),
+            )
+    print(
+        f"queued={result.discovered} assessed={result.assessed} moved={result.moved} "
         f"attention={result.attention}"
     )
 
@@ -469,6 +503,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _backfill(config, args.limit, force_dry_run=args.dry_run)
         elif args.command == "apply":
             _apply(config, args.limit)
+        elif args.command == "rescan":
+            _rescan(config, args.limit, force_dry_run=args.dry_run)
         elif args.command == "skip-backlog":
             _skip_backlog(config)
         elif args.command == "retry":

@@ -356,6 +356,17 @@ final class AppModel {
         }
     }
 
+    /// How many unread messages the last rescan queued; nil until one runs this launch.
+    private(set) var lastRescanQueued: Int?
+
+    /// Queues unread Inbox mail for a fresh assessment; the worker assesses it over the
+    /// next checks, and moves follow the current dry-run setting.
+    func rescanUnread() async {
+        await perform("rescan", "Could not rescan unread mail") {
+            lastRescanQueued = try await helper.call("rescan", timeout: 60, as: RescanResult.self).queued
+        }
+    }
+
     func loadStats(days: Int?) async throws -> StatsResult {
         var params: [String: JSONValue] = [:]
         if let days { params["days"] = .number(Double(days)) }
