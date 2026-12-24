@@ -278,7 +278,10 @@ def test_evaluate_reports_local_gate_without_learning(
     from jev_mail_triage.config import GateConfig
 
     config = replace(
-        _config(tmp_path), gate=GateConfig(mode="enforce", allowed_languages=("en", "nb"))
+        _config(tmp_path),
+        gate=GateConfig(
+            mode="enforce", allowed_languages=("en", "nb"), suspect_sender_tlds=("zz",)
+        ),
     )
     german = (
         "From: konto@bank.test\r\nSubject: Konto gesperrt\r\n"
@@ -287,8 +290,13 @@ def test_evaluate_reports_local_gate_without_learning(
         "Ihre Daten innerhalb von 24 Stunden, um eine Schließung zu vermeiden."
     )
     (tmp_path / "german.eml").write_text(german, encoding="utf-8")
+    (tmp_path / "suspect.eml").write_text(
+        "From: sender@example.zz\r\nSubject: Project update\r\n\r\n"
+        "Please let me know when you have time to discuss the updated proposal.",
+        encoding="utf-8",
+    )
     (tmp_path / "labels.csv").write_text(
-        "path,spam,scam_phishing\ngerman.eml,1,1\n", encoding="utf-8"
+        "path,spam,scam_phishing\ngerman.eml,1,1\nsuspect.eml,0,1\n", encoding="utf-8"
     )
 
     class Assessor:
@@ -302,8 +310,9 @@ def test_evaluate_reports_local_gate_without_learning(
     monkeypatch.setattr(cli, "JevAssessor", Assessor)
     cli._evaluate(config, tmp_path / "labels.csv")
     output = _plain(capsys.readouterr().out)
-    assert "Review volume: 1/1" in output
-    assert "decided locally 1/1 spam verdicts 1 clean verdicts 0 false positives 0" in output
+    assert "Review volume: 1/2" in output
+    assert "decided locally 1/2 spam verdicts 1 clean verdicts 0 suspect (advisory) 1" in output
+    assert "false positives 0 missed spam or scam 0" in output
     assert StateStore(config.database_path).gate_totals()["spam_examples"] == 0
 
 

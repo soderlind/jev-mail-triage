@@ -46,6 +46,10 @@ The protocol and the Keychain ownership decision are described in
   checks; while paused they wait until you resume.
 - **Open menu bar app at login** (Settings → General) only controls the menu bar app, not the
   worker.
+- **Suspect sender TLDs** (Settings → Local Gate) is an optional list of
+  two-letter country-code suffixes. When the allowed-language check passes,
+  matches are shown under **Statistics → Local gate reasons**. Jev still decides
+  whether the message should be reviewed.
 
 ### Safety
 

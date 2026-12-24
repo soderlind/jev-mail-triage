@@ -57,6 +57,7 @@ EDITABLE: dict[str, dict[str, str]] = {
     "gate": {
         "mode": _STR,
         "allowed_languages": _LIST,
+        "suspect_sender_tlds": _LIST,
         "spam_folders": _LIST,
         "ham_folders": _LIST,
         "sent_folders": _LIST,

@@ -154,12 +154,15 @@ def render_stats(
             style="yellow",
             markup=False,
         )
-    if number("local_spam") or number("local_clean"):
+    suspect = number("local_suspect")
+    if number("local_spam") or number("local_clean") or suspect:
         gate = _table(f"Local gate ({gate_mode})")
         gate.add_column("Verdict")
         gate.add_column("Messages", justify="right")
         gate.add_row("spam", _count(number("local_spam"), "red"))
         gate.add_row("clean", _count(number("local_clean"), "green"))
+        if suspect:
+            gate.add_row("suspect (advisory)", _count(suspect, "yellow"))
         disagree = number("local_disagree")
         gate.add_row("disagreed with Jev", _count(disagree, "bold yellow" if disagree else "dim"))
         reasons = stats.get("local_reasons")
@@ -180,9 +183,8 @@ def _candidate_why(row: Mapping[str, object]) -> Text:
     lines = [safe_text(row.get("decision_reason") or "-")]
     local = row.get("local_verdict")
     if local:
-        lines.append(
-            safe_text(f"local: {row.get('local_reason')}", "red" if local == "spam" else "green")
-        )
+        style = {"spam": "red", "clean": "green", "suspect": "yellow"}.get(str(local), "dim")
+        lines.append(safe_text(f"local: {row.get('local_reason')}", style))
     for line in lines:
         line.truncate(28, overflow="ellipsis")
     return Text("\n").join(lines)
@@ -307,6 +309,8 @@ def render_evaluation(
     gate.add_row("decided locally", f"{decided}/{total}")
     gate.add_row("spam verdicts", _count(local_counts["spam"], "red"))
     gate.add_row("clean verdicts", _count(local_counts["clean"], "green"))
+    if local_counts["suspect"]:
+        gate.add_row("suspect (advisory)", _count(local_counts["suspect"], "yellow"))
     false_positives = local_counts["false_positives"]
     missed = local_counts["missed"]
     gate.add_row(

@@ -13,7 +13,7 @@ from jev_mail_triage.gate import (
     replaces_jev,
     verdict_assessment,
 )
-from jev_mail_triage.models import LocalLabel, LocalVerdict, PreparedMessage
+from jev_mail_triage.models import LocalFlag, LocalLabel, LocalVerdict, PreparedMessage
 from jev_mail_triage.state import StateStore
 
 SPAM_WORDS = [
@@ -170,6 +170,7 @@ def test_verdict_assessment_maps_to_extreme_scores() -> None:
     ("label", "reason", "shadow", "enforce"),
     [
         (LocalLabel.SPAM, "language_not_allowed", False, True),
+        (LocalFlag.SUSPECT, "suspect_sender_tld", False, False),
         (LocalLabel.CLEAN, "known_correspondent", False, False),
         (LocalLabel.CLEAN, "local_bayes_clean", False, False),
         (LocalLabel.CLEAN, "authenticated_allowlist", False, True),
@@ -177,7 +178,7 @@ def test_verdict_assessment_maps_to_extreme_scores() -> None:
     ],
 )
 def test_only_spam_and_settled_clean_verdicts_replace_jev(
-    label: LocalLabel, reason: str, shadow: bool, enforce: bool
+    label: LocalLabel | LocalFlag, reason: str, shadow: bool, enforce: bool
 ) -> None:
     verdict = LocalVerdict(label, reason)
     assert replaces_jev(verdict, GateConfig(mode="shadow")) is shadow
@@ -202,10 +203,35 @@ def test_disallowed_language_is_spam_only_when_configured(tmp_path: Path) -> Non
         "Sehr geehrter Kunde, Ihr Konto wurde vorübergehend gesperrt. Bitte bestätigen "
         "Sie Ihre Daten innerhalb von 24 Stunden, um eine Schließung zu vermeiden."
     )
-    gate, _ = _gate(tmp_path, allowed_languages=("en", "nb", "nn", "da", "sv"))
-    assert gate.evaluate(_message(german)) == LocalVerdict(LocalLabel.SPAM, "language_not_allowed")
-    unrestricted, _ = _gate(tmp_path / "other")
-    assert unrestricted.evaluate(_message(german)) is None
+    gate, _ = _gate(
+        tmp_path, allowed_languages=("en", "nb", "nn", "da", "sv"), suspect_sender_tlds=("zz",)
+    )
+    message = _message(german, sender="a@example.zz")
+    assert gate.evaluate(message) == LocalVerdict(LocalLabel.SPAM, "language_not_allowed")
+    unrestricted, _ = _gate(tmp_path / "other", suspect_sender_tlds=("zz",))
+    assert unrestricted.evaluate(message) is None
+
+
+ALLOWED_MESSAGE = "Please let me know when you have time to discuss the updated proposal."
+
+
+@pytest.mark.parametrize(
+    ("sender", "body", "suspect"),
+    [
+        ("a@invoices.example.ZZ.", ALLOWED_MESSAGE, True),
+        ("a@example.zz", "Hi!", False),
+        ("a@example.zz.com", ALLOWED_MESSAGE, False),
+        ("a@example.no", ALLOWED_MESSAGE, False),
+        ("a@zz", ALLOWED_MESSAGE, False),
+    ],
+)
+def test_suspect_sender_tld_requires_allowed_language_and_exact_suffix(
+    tmp_path: Path, sender: str, body: str, suspect: bool
+) -> None:
+    gate, _ = _gate(tmp_path, allowed_languages=("en",), suspect_sender_tlds=("zz",))
+    assert gate.evaluate(_message(body, sender=sender)) == (
+        LocalVerdict(LocalFlag.SUSPECT, "suspect_sender_tld") if suspect else None
+    )
 
 
 def test_near_duplicate_of_junk_is_spam_unless_it_also_matches_ham(tmp_path: Path) -> None:

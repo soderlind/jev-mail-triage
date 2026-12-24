@@ -19,6 +19,12 @@ func fixture(_ name: String) throws -> Data {
         #expect(effective.bridge.username == "user@example.com")
         #expect(effective.policy.moveEnabled == false)
         #expect(effective.gate.mode == "shadow")
+        #expect(effective.gate.suspectSenderTlds == ["zz"])
+        if case .object(let patch) = effective.gate.patch {
+            #expect(patch["suspect_sender_tlds"] == .strings(["zz"]))
+        } else {
+            Issue.record("Expected a gate settings patch object")
+        }
 
         let stats = try ResponseDecoder.decode(try fixture("stats"), expectingID: "st", as: StatsResult.self)
         #expect(stats.days == 7)

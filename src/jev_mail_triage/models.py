@@ -73,7 +73,11 @@ class LocalLabel(StrEnum):
     CLEAN = "clean"
 
 
+class LocalFlag(StrEnum):
+    SUSPECT = "suspect"
+
+
 @dataclass(frozen=True)
 class LocalVerdict:
-    label: LocalLabel
+    label: LocalLabel | LocalFlag
     reason: str

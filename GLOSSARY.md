@@ -22,6 +22,9 @@ _Avoid_: RAG, local model
 **Local verdict**:
 The local gate's spam or clean answer for a message, with a reason. It feeds the same triage decision as a Jev assessment.
 
+**Advisory flag**:
+A local gate finding recorded with the assessment without assigning spam or clean or replacing Jev's decision.
+
 **Shadow mode**:
 A local gate mode in which local verdicts are recorded for comparison, but Jev still assesses and decides.
 

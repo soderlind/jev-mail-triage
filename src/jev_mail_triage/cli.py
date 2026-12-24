@@ -21,7 +21,7 @@ from .imap_client import BridgeImap
 from .keychain import set_secret
 from .lock import ProcessLock
 from .message import prepare_message
-from .models import LocalLabel, Outcome
+from .models import LocalFlag, LocalLabel, Outcome
 from .policy import decide
 from .service import (
     run_apply,
@@ -410,7 +410,14 @@ def _evaluate(config: Config, labels_path: Path) -> None:
     predicted_review: list[bool] = []
     review_count = 0
     gate = _gate(config, StateStore(config.database_path)) if config.gate.enabled else None
-    local_counts = {"spam": 0, "clean": 0, "deferred": 0, "false_positives": 0, "missed": 0}
+    local_counts = {
+        "spam": 0,
+        "clean": 0,
+        "suspect": 0,
+        "deferred": 0,
+        "false_positives": 0,
+        "missed": 0,
+    }
 
     with _assessor(config) as client:
         assessor = JevAssessor(client, model=config.policy.model)
@@ -434,6 +441,8 @@ def _evaluate(config: Config, labels_path: Path) -> None:
             if gate is not None:
                 if verdict is None:
                     local_counts["deferred"] += 1
+                elif verdict.label == LocalFlag.SUSPECT:
+                    local_counts["suspect"] += 1
                 elif verdict.label == LocalLabel.SPAM:
                     local_counts["spam"] += 1
                     local_counts["false_positives"] += not (spam_label or scam_label)

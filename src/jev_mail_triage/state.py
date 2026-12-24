@@ -726,6 +726,7 @@ class StateStore:
                 SELECT mailbox,
                     SUM(local_verdict='spam') AS local_spam,
                     SUM(local_verdict='clean') AS local_clean,
+                    SUM(local_verdict='suspect') AS local_suspect,
                     SUM(local_verdict IS NOT NULL AND model_version=?) AS local_decided,
                     SUM(local_verdict IS NOT NULL AND model_version<>?
                         AND ((local_verdict='spam' AND decision_outcome='leave')
@@ -745,7 +746,13 @@ class StateStore:
             result.setdefault(mailbox, Counter())["move_decision"] = int(row["count"])
         for row in local:
             counter = result.setdefault(str(row["mailbox"]), Counter())
-            for key in ("local_spam", "local_clean", "local_decided", "local_disagree"):
+            for key in (
+                "local_spam",
+                "local_clean",
+                "local_suspect",
+                "local_decided",
+                "local_disagree",
+            ):
                 if row[key]:
                     counter[key] = int(row[key])
         return result
@@ -796,6 +803,7 @@ class StateStore:
                     SUM(decision_outcome IS NOT NULL AND model_version=?) AS decided_locally,
                     SUM(local_verdict='spam') AS local_spam,
                     SUM(local_verdict='clean') AS local_clean,
+                    SUM(local_verdict='suspect') AS local_suspect,
                     SUM(local_verdict IS NOT NULL AND model_version<>?
                         AND ((local_verdict='spam' AND decision_outcome='leave')
                           OR (local_verdict='clean' AND decision_outcome='move'))) AS local_disagree,

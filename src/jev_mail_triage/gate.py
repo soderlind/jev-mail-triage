@@ -4,8 +4,9 @@ Checks run in a fixed order, cheapest and most certain first:
 
 1. Header checks: authenticated allowlist and authenticated known correspondents.
 2. Allowed languages.
-3. Near-duplicates of mail the user filed as junk.
-4. A Bayes filter trained on the user's own folders, corrections, and Jev results.
+3. Advisory sender TLD check for mail in an allowed language.
+4. Near-duplicates of mail the user filed as junk.
+5. A Bayes filter trained on the user's own folders, corrections, and Jev results.
 
 A check either returns a confident local verdict or defers to Jev. Anything the
 gate is unsure about goes to Jev. In enforce mode only spam verdicts replace Jev;
@@ -20,7 +21,7 @@ import math
 from . import features
 from .config import GateConfig, PolicyConfig
 from .language import LanguageChecker
-from .models import Assessment, LocalLabel, LocalVerdict, PreparedMessage
+from .models import Assessment, LocalFlag, LocalLabel, LocalVerdict, PreparedMessage
 from .policy import is_allowlisted
 from .state import LOCAL_MODEL_VERSION, StateStore
 
@@ -51,7 +52,7 @@ def replaces_jev(verdict: LocalVerdict | None, gate: GateConfig) -> bool:
     familiar sender or a clean-looking text does not rule out phishing. The exception is
     an authenticated allowlisted sender: policy leaves that mail whatever Jev says.
     """
-    if verdict is None:
+    if verdict is None or isinstance(verdict.label, LocalFlag):
         return False
     if verdict.reason == USER_RESTORED:
         return True
@@ -62,6 +63,8 @@ def replaces_jev(verdict: LocalVerdict | None, gate: GateConfig) -> bool:
 
 def verdict_assessment(verdict: LocalVerdict) -> Assessment:
     """Represent a local verdict as an assessment so stored decisions replay unchanged."""
+    if isinstance(verdict.label, LocalFlag):
+        raise TypeError("An advisory local flag cannot be used as an assessment.")
     score = 1.0 if verdict.label == LocalLabel.SPAM else 0.0
     return Assessment(
         spam_score=score,
@@ -116,12 +119,16 @@ class LocalGate:
             ):
                 return LocalVerdict(LocalLabel.CLEAN, "known_correspondent")
 
-        if (
-            self._language is not None
-            and not self._known_sender(prepared)
-            and self._language.is_disallowed(f"{prepared.subject}\n{prepared.body}")
-        ):
-            return LocalVerdict(LocalLabel.SPAM, "language_not_allowed")
+        if self._language is not None and not self._known_sender(prepared):
+            allowed = self._language.is_allowed(f"{prepared.subject}\n{prepared.body}")
+            if allowed is False:
+                return LocalVerdict(LocalLabel.SPAM, "language_not_allowed")
+            if allowed and self._gate.suspect_sender_tlds:
+                domain = features.sender_domain(prepared)
+                if domain:
+                    name, _, tld = domain.rpartition(".")
+                    if name and tld.lower() in self._gate.suspect_sender_tlds:
+                        return LocalVerdict(LocalFlag.SUSPECT, "suspect_sender_tld")
 
         signature = features.signature(prepared)
         if signature is not None and self._near_duplicate_of_junk(signature):

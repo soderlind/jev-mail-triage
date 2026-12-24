@@ -51,6 +51,7 @@ GATE_MODES = frozenset({"off", "shadow", "enforce"})
 class GateConfig:
     mode: str = "off"
     allowed_languages: tuple[str, ...] = ()
+    suspect_sender_tlds: tuple[str, ...] = ()
     spam_folders: tuple[str, ...] = ("Spam",)
     ham_folders: tuple[str, ...] = ("Archive",)
     sent_folders: tuple[str, ...] = ("Sent",)
@@ -119,6 +120,22 @@ def _folders(table: dict[str, Any], key: str, default: tuple[str, ...]) -> tuple
     return tuple(entry.strip() for entry in value)
 
 
+def _suspect_sender_tlds(table: dict[str, Any]) -> tuple[str, ...]:
+    value = table.get("suspect_sender_tlds", [])
+    message = "suspect_sender_tlds must be an array of two-letter ASCII suffixes."
+    if not isinstance(value, list):
+        raise ConfigurationError(message)
+    suffixes: list[str] = []
+    for entry in value:
+        if not isinstance(entry, str):
+            raise ConfigurationError(message)
+        suffix = entry.strip().removeprefix(".")
+        if len(suffix) != 2 or not suffix.isascii() or not suffix.isalpha():
+            raise ConfigurationError(message)
+        suffixes.append(suffix.lower())
+    return tuple(dict.fromkeys(suffixes))
+
+
 def _gate(raw: dict[str, Any]) -> GateConfig:
     table = raw.get("gate", {})
     if not isinstance(table, dict):
@@ -135,6 +152,7 @@ def _gate(raw: dict[str, Any]) -> GateConfig:
     gate = GateConfig(
         mode=mode,
         allowed_languages=normalize_language_codes(languages),
+        suspect_sender_tlds=_suspect_sender_tlds(table),
         spam_folders=_folders(table, "spam_folders", GateConfig.spam_folders),
         ham_folders=_folders(table, "ham_folders", GateConfig.ham_folders),
         sent_folders=_folders(table, "sent_folders", GateConfig.sent_folders),
