@@ -77,6 +77,7 @@ class LanguageChecker:
             return None
         return allowed / total
 
-    def is_disallowed(self, text: str) -> bool:
+    def is_allowed(self, text: str) -> bool | None:
+        """Return None when there is too little text to judge."""
         share = self.allowed_share(text)
-        return share is not None and share < MIN_ALLOWED_SHARE
+        return None if share is None else share >= MIN_ALLOWED_SHARE

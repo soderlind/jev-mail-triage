@@ -163,11 +163,24 @@ def test_invalid_or_unsupported_settings_leave_config_unchanged(
 def test_config_round_trip_preserves_existing_values(tmp_path: Path) -> None:
     ctx = _configured(tmp_path)
     original = load_config(ctx.config_path)
-    _call(ctx, "config.set", patch={"gate": {"mode": "shadow", "allowed_languages": ["en", "no"]}})
+    response, exit_code = _call(
+        ctx,
+        "config.set",
+        patch={
+            "gate": {
+                "mode": "shadow",
+                "allowed_languages": ["en", "no"],
+                "suspect_sender_tlds": [".ZZ"],
+            }
+        },
+    )
+    assert exit_code == 0
+    assert response["result"]["config"]["gate"]["suspect_sender_tlds"] == ["zz"]
     updated = load_config(ctx.config_path)
     assert updated.bridge == original.bridge
     assert updated.gate.mode == "shadow"
     assert updated.gate.allowed_languages == ("en", "nb", "nn")
+    assert updated.gate.suspect_sender_tlds == ("zz",)
 
 
 def test_secret_is_taken_from_the_request_and_never_echoed(

@@ -193,6 +193,14 @@ struct GateSettingsTab: View {
                     Text("Enforce (local spam skips Jev)").tag("enforce")
                 }
                 ListEditor(title: "Allowed languages (ISO 639-1; empty = all)", items: $config.gate.allowedLanguages)
+                ListEditor(
+                    title: "Suspect sender TLDs (optional)",
+                    items: Binding(
+                        get: { config.gate.suspectSenderTlds ?? [] },
+                        set: { config.gate.suspectSenderTlds = $0 }
+                    )
+                )
+                .help("Two-letter country-code suffixes. Matches still go to Jev for assessment.")
                 Toggle("Learn from Jev decisions", isOn: $config.gate.learnFromJev)
             }
             Section("Training folders") {

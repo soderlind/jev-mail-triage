@@ -56,11 +56,19 @@ def test_norwegian_alias_is_expanded(tmp_path: Path) -> None:
     assert gate.allowed_languages == ("nb", "nn")
 
 
+def test_suspect_sender_tlds_are_normalized(tmp_path: Path) -> None:
+    path = _with_gate(tmp_path, 'suspect_sender_tlds = [" .ZZ ", "xx", "zz"]')
+    assert load_config(path).gate.suspect_sender_tlds == ("zz", "xx")
+
+
 @pytest.mark.parametrize(
     ("gate", "message"),
     [
         ('mode = "auto"', "Gate mode"),
         ('allowed_languages = ["xx"]', "language"),
+        ('suspect_sender_tlds = "zz"', "suspect_sender_tlds"),
+        ('suspect_sender_tlds = ["example.zz"]', "suspect_sender_tlds"),
+        ("suspect_sender_tlds = [1]", "suspect_sender_tlds"),
         ("bayes_clean_threshold = 0.9\nbayes_spam_threshold = 0.5", "below"),
         ("near_duplicate_similarity = 0.2", "at least 0.5"),
         ('spam_folders = ["Archive"]', "both"),

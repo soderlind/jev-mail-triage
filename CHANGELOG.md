@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Optional local gate sender TLD rule: flag configured country-code suffixes
+  after an allowed-language match and let Jev decide whether to move the message.
+
 ## [2.1.0] - 2026-12-10
 
 ### Added

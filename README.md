@@ -249,11 +249,18 @@ order:
    other languages is spam. Detection runs locally with
    [Lingua](https://github.com/pemistahl/lingua-py) and checks each sentence, so
    an English mail with a German signature is still allowed. Very short messages
-   are not judged. The rule is skipped (the message goes to Jev) for people you
+   are not judged. This check is skipped for people you
    have written to and for sender domains that often appear in your kept mail.
-3. **Near-duplicates of your junk.** Mail that is almost identical to something
+3. **Suspect sender TLDs (optional).** When the language check finds an allowed
+   language, the sender address's final domain suffix is checked against
+   `suspect_sender_tlds`. Enter two-letter country-code suffixes, with or without
+   a leading dot. A match records `suspect_sender_tld` in the local gate
+   statistics and sends the message to Jev even in enforce mode. The suffix alone
+   never moves mail. The list is empty by default; unlisted suffixes, including
+   `.com`, `.org`, `.net`, and `.info`, are neutral, not trusted.
+4. **Near-duplicates of your junk.** Mail that is almost identical to something
    in your Spam folder is spam, unless it also matches mail you kept.
-4. **Bayes filter.** A word-statistics filter trained on your Spam and Archive
+5. **Bayes filter.** A word-statistics filter trained on your Spam and Archive
    folders, corrections, and confident Jev results. It gives verdicts only after
    it has seen `min_examples` of each kind. It marks mail clean only if the
    sender's domain often appears in your kept mail, the mail does not fail
@@ -573,6 +580,7 @@ otherwise approved emails, not real inbox messages.
 |             | `trusted_authserv_id`   | *(unset)*              | Required for the allowlist                            |
 | `[gate]`    | `mode`                  | `off`                  | `off`, `shadow`, or `enforce`; see [Local gate](#local-gate) |
 |             | `allowed_languages`     | `[]` (no rule)         | ISO 639-1 codes; other languages are spam. `no` = `nb` + `nn` |
+|             | `suspect_sender_tlds`   | `[]` (no rule)         | Two-letter ASCII suffixes to flag after an allowed-language match; Jev still decides |
 |             | `spam_folders`          | `["Spam"]`             | Training folders with junk                            |
 |             | `ham_folders`           | `["Archive"]`          | Training folders with mail you kept                   |
 |             | `sent_folders`          | `["Sent"]`             | Source of known correspondents                        |

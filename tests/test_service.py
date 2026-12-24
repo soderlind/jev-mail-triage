@@ -532,6 +532,29 @@ def test_enforce_mode_still_asks_jev_about_locally_clean_mail(tmp_path: Path) ->
     assert (item.local_verdict, item.decision_outcome) == ("clean", "move")
 
 
+@pytest.mark.parametrize("spam_score", [0.01, 0.99])
+def test_suspect_sender_tld_is_advisory_in_enforce_mode(tmp_path: Path, spam_score: float) -> None:
+    config, store, _, mailbox = _gate_setup(tmp_path, "enforce")
+    config = replace(config, gate=replace(config.gate, suspect_sender_tlds=("zz",)))
+    gate = LocalGate(config.gate, config.policy, store)
+    raw = MESSAGE.replace(b"bulk.example.test", b"bulk.example.zz").replace(
+        b"Claim the unexpected reward.",
+        b"Please let me know when you have time to discuss the updated proposal.",
+    )
+    mailbox.boxes["INBOX"][1] = (raw, False)
+    assessor = _CountingAssessor(Assessment(spam_score, 0.0, "jev-latest", "email-v1"))
+
+    result = run_cycle(config, store, mailbox, assessor, gate=gate)
+
+    assert assessor.calls == 1
+    assert result.moved == int(spam_score >= config.policy.spam_threshold)
+    item = store.get_item("test", "INBOX", 77, 1)
+    assert item is not None
+    assert (item.local_verdict, item.local_reason) == ("suspect", "suspect_sender_tld")
+    stats = store.statistics("test")
+    assert (stats["local_suspect"], stats["local_disagree"], stats["decided_by_jev"]) == (1, 0, 1)
+
+
 def test_shadow_mode_records_local_verdict_but_jev_decides(tmp_path: Path) -> None:
     config, store, gate, mailbox = _gate_setup(tmp_path, "shadow")
     mailbox.boxes["INBOX"][1] = (GERMAN_SPAM, False)

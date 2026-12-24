@@ -85,6 +85,7 @@ public struct PolicySettings: Codable, Equatable, Sendable {
 public struct GateSettings: Codable, Equatable, Sendable {
     public var mode: String
     public var allowedLanguages: [String]
+    public var suspectSenderTlds: [String]?
     public var spamFolders: [String]
     public var hamFolders: [String]
     public var sentFolders: [String]
@@ -98,7 +99,7 @@ public struct GateSettings: Codable, Equatable, Sendable {
     public static let modes = ["off", "shadow", "enforce"]
 
     public var patch: JSONValue {
-        [
+        var values: [String: JSONValue] = [
             "mode": .string(mode), "allowed_languages": .strings(allowedLanguages),
             "spam_folders": .strings(spamFolders), "ham_folders": .strings(hamFolders),
             "sent_folders": .strings(sentFolders), "min_examples": .number(Double(minExamples)),
@@ -108,6 +109,10 @@ public struct GateSettings: Codable, Equatable, Sendable {
             "learn_from_jev": .bool(learnFromJev),
             "train_interval_seconds": .number(Double(trainIntervalSeconds)),
         ]
+        if let suspectSenderTlds {
+            values["suspect_sender_tlds"] = .strings(suspectSenderTlds)
+        }
+        return .object(values)
     }
 }
 

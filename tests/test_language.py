@@ -42,7 +42,7 @@ def test_unknown_language_code_is_rejected() -> None:
     ],
 )
 def test_scandinavian_and_english_are_allowed(checker: LanguageChecker, text: str) -> None:
-    assert not checker.is_disallowed(text)
+    assert checker.is_allowed(text) is True
 
 
 @pytest.mark.parametrize(
@@ -59,7 +59,7 @@ def test_scandinavian_and_english_are_allowed(checker: LanguageChecker, text: st
     ],
 )
 def test_other_languages_are_disallowed(checker: LanguageChecker, text: str) -> None:
-    assert checker.is_disallowed(text)
+    assert checker.is_allowed(text) is False
 
 
 def test_english_mail_with_foreign_signature_is_allowed(checker: LanguageChecker) -> None:
@@ -69,12 +69,11 @@ def test_english_mail_with_foreign_signature_is_allowed(checker: LanguageChecker
         "Mit freundlichen Grüßen\nGeschäftsführer der Beispiel GmbH, Sitz der Gesellschaft "
         "ist München."
     )
-    assert not checker.is_disallowed(text)
+    assert checker.is_allowed(text) is True
 
 
 def test_short_text_is_not_judged(checker: LanguageChecker) -> None:
-    assert checker.allowed_share("Hallo, wie geht's?") is None
-    assert not checker.is_disallowed("Hallo, wie geht's?")
+    assert checker.is_allowed("Hallo, wie geht's?") is None
 
 
 def test_links_and_addresses_are_ignored(checker: LanguageChecker) -> None:
@@ -89,4 +88,4 @@ def test_short_english_transactional_sentences_are_allowed(checker: LanguageChec
         "Thank you Per Søderlind\nYour reservation for Hotel La Casa Sul Mare\n"
         "We'll wait for you on 18/06/2025\nThe code to the online Check-In is bd3de5"
     )
-    assert not checker.is_disallowed(text)
+    assert checker.is_allowed(text) is True
